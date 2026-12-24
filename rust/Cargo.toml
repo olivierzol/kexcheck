@@ -2,8 +2,13 @@
 name = "kexcheck"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Checks SSH and TLS servers against the NSA post-quantum advisory PP-26-4956"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/olivierzol/kexcheck"
+readme = "../README.md"
+keywords = ["post-quantum", "ssh", "tls", "cnsa", "security"]
+categories = ["command-line-utilities", "cryptography", "network-programming"]
 
 [dependencies]
 aws-lc-rs = "1"
