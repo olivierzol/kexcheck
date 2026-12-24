@@ -14,8 +14,13 @@ Other tools do parts of this, and some do more: see [Similar tools](#similar-too
 
 This is an independent project. It is not affiliated with or endorsed by the NSA.
 
-Written in Rust. To download, build and install it, you need Git, [Rust](https://rustup.rs) 1.88 or later,
-and a C compiler:
+Written in Rust. To build and install it, you need [Rust](https://rustup.rs) 1.88 or later and a C compiler:
+
+```bash
+cargo install --locked kexcheck
+```
+
+Or, for the latest changes, from the source code:
 
 ```bash
 git clone https://github.com/olivierzol/kexcheck.git
@@ -222,8 +227,8 @@ This list is based on their documentation in December 2026. Corrections are welc
 
 ## License
 
-Licensed under either the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at
-your option.
+Licensed under either the [MIT license](https://github.com/olivierzol/kexcheck/blob/main/LICENSE-MIT) or the
+[Apache License 2.0](https://github.com/olivierzol/kexcheck/blob/main/LICENSE-APACHE), at your option.
 
 Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in this
 project, as defined in the Apache-2.0 license, is dual licensed as above, without any additional terms
