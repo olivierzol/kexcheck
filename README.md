@@ -14,10 +14,12 @@ Other tools do parts of this, and some do more: see [Similar tools](#similar-too
 
 This is an independent project. It is not affiliated with or endorsed by the NSA.
 
-Written in Rust. To build and install it (Rust 1.88+, plus a C compiler for aws-lc-rs):
+Written in Rust. To download, build and install it, you need Git, [Rust](https://rustup.rs) 1.88 or later,
+and a C compiler:
 
 ```bash
-cargo install --path rust
+git clone https://github.com/olivierzol/kexcheck.git
+cargo install --locked --path kexcheck/rust
 ```
 
 Then:
