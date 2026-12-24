@@ -899,10 +899,23 @@ fn refused_ports() {
     assert_eq!(crate::refused(&targets, &reports).render(80, false), "");
 }
 
+/// Waits until a port refuses connections. A program that another test starts
+/// can keep a copy of the listener for a moment after it is dropped.
+fn wait_closed(addr: &std::net::SocketAddr) {
+    for _ in 0..200 {
+        match std::net::TcpStream::connect(addr) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return,
+            _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+    panic!("{addr} still accepts connections");
+}
+
 /// Addresses where nothing answers are told apart from broken servers.
 #[test]
 fn silent_addresses() {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    wait_closed(&free);
     let r = tls::scan(&free.to_string(), "127.0.0.1", "", limits(2));
     assert!(r.silent && r.closed, "{}", r.error);
 
@@ -912,6 +925,7 @@ fn silent_addresses() {
         // One connection, then nothing listens any more.
         let (mut c, _) = listener.accept().unwrap();
         drop(listener);
+        wait_closed(&addr);
         let _ = std::io::Read::read(&mut c, &mut [0; 4096]);
     });
     let r = tls::scan(&addr.to_string(), "127.0.0.1", "", limits(2));
