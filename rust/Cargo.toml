@@ -1,0 +1,16 @@
+[package]
+name = "kexcheck"
+version = "0.1.0"
+edition = "2024"
+description = "Checks SSH and TLS servers against the NSA post-quantum advisory PP-26-4956"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+aws-lc-rs = "1"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+x509-parser = "0.18"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
