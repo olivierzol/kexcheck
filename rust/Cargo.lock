@@ -185,6 +185,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kexcheck"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "libc",
+ "rustls",
+ "serde",
+ "serde_json",
+ "x509-parser",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -278,18 +290,6 @@ name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
-
-[[package]]
-name = "kexcheck"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "libc",
- "rustls",
- "serde",
- "serde_json",
- "x509-parser",
-]
 
 [[package]]
 name = "proc-macro2"

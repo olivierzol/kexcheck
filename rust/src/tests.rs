@@ -249,6 +249,8 @@ fn targets() {
         ("h:8443", "tls h 8443"),
         ("https://h/path", "tls h 443"),
         ("smtp://h", "smtp h 25"),
+        ("ike://h", "ike h 500"),
+        ("h:4500", "ike h 4500"),
         ("ssh://[2001:db8::1]", "ssh 2001:db8::1 22"),
         ("2001:db8::1", "ssh 2001:db8::1 22, tls 2001:db8::1 443"),
     ] {
@@ -257,9 +259,225 @@ fn targets() {
             got.iter().map(|t| format!("{} {} {}", t.scheme, t.host, t.port)).collect();
         assert_eq!(got.join(", "), want, "{arg}");
     }
-    for bad in ["", "ftp://h", "ssh://", "h:99999", "[::1"] {
+    for bad in ["", "ftp://h", "ssh://", "h:99999", "[::1", "ike://10.0.0.0/24"] {
         assert!(Target::parse(bad).is_err(), "{bad}");
     }
+}
+
+/// A strict IKEv2 server that reads requests by itself, so that it does not
+/// repeat a mistake of the scanner.
+#[derive(Clone, Default)]
+struct Vpn {
+    groups: Vec<u16>,
+    extra: Vec<u16>,
+    /// Another group, for connections with an additional key exchange.
+    beside: Option<u16>,
+    /// Refuses connections without an additional key exchange.
+    strict: bool,
+    /// Ignores transforms it does not know, against the rules.
+    sloppy: bool,
+    cookie: bool,
+    ppk: bool,
+    /// What it does with a proposal that has unknown transforms.
+    unknown: Option<u16>,
+}
+
+/// Returns the address, and a counter of the connections it had to remember.
+fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap().to_string();
+    let open = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = open.clone();
+    std::thread::spawn(move || {
+        let mut b = [0; 65536];
+        let mut nonces: Vec<Vec<u8>> = Vec::new();
+        loop {
+            let (n, from) = socket.recv_from(&mut b).unwrap();
+            // On every port but 500, a marker comes first.
+            let m = b[..n].strip_prefix(&[0; 4]).unwrap();
+            let n = m.len();
+            let n16 = |b: &[u8], i: usize| u16::from_be_bytes([b[i], b[i + 1]]) as usize;
+            assert_eq!(m[17..24], [0x20, 34, 8, 0, 0, 0, 0]);
+            assert_eq!(n16(m, 26), n);
+            let (mut next, mut at) = (m[16], 28);
+            let (mut offers, mut key, mut nonce) = (Vec::new(), (0, 0), Vec::new());
+            let mut notes = Vec::new();
+            while next != 0 {
+                let (len, body) = (n16(m, at + 2), &m[at + 4..at + n16(m, at + 2)]);
+                match next {
+                    33 => {
+                        let mut i = 0;
+                        while i < body.len() {
+                            let (end, total) = (i + n16(body, i + 2), body[i + 7]);
+                            let (mut j, mut all) = (i + 8, Vec::new());
+                            while j < end {
+                                all.push((body[j + 4], n16(body, j + 6) as u16));
+                                assert_eq!(body[j] == 0, j + n16(body, j + 2) == end);
+                                j += n16(body, j + 2);
+                            }
+                            assert_eq!((j, all.len()), (end, total as usize));
+                            offers.push(all);
+                            i = end;
+                        }
+                    }
+                    34 => key = (n16(body, 0) as u16, body.len() - 4),
+                    40 => nonce = body.to_vec(),
+                    41 => notes.push((n16(body, 2) as u16, body[4..].to_vec())),
+                    _ => panic!("payload {next}"),
+                }
+                (next, at) = (m[at], at + len);
+            }
+            assert_eq!(at, n);
+            let asks = |kind| notes.iter().any(|n| n.0 == kind);
+            let reply = |first: u8, body: &[u8]| {
+                let mut r =
+                    [&[0; 4], &m[..8], &[7; 8], &[first, 0x20, 34, 0x20, 0, 0, 0, 0][..]].concat();
+                r.extend((28 + body.len() as u32).to_be_bytes());
+                r.extend(body);
+                socket.send_to(&r, from).unwrap();
+            };
+            let error = |kind: u16, data: &[u8]| {
+                let mut b = vec![0, 0, 0, 8 + data.len() as u8, 0, 0];
+                b.extend(kind.to_be_bytes());
+                b.extend(data);
+                reply(41, &b);
+            };
+            if v.cookie {
+                // The first payload, for the same nonce as before.
+                if !(m[16] == 41 && notes[0] == (16390, b"yum".to_vec()) && nonces.contains(&nonce))
+                {
+                    nonces.push(nonce);
+                    error(16390, b"yum");
+                    continue;
+                }
+            }
+            assert!(offers.iter().flatten().any(|t| *t == (4, key.0)), "key for no offered group");
+            let has = |o: &[(u8, u16)], kind, id: &u16| o.contains(&(kind, *id));
+            let extras = offers[0].iter().any(|t| t.0 == 6);
+            assert_eq!(extras, asks(16438));
+            if extras && v.extra.is_empty() && !v.sloppy {
+                match v.unknown {
+                    Some(0) => {}
+                    Some(e) => error(e, &[]),
+                    None => error(14, &[]),
+                }
+                continue;
+            }
+            let groups = match v.beside {
+                Some(g) if extras => vec![g],
+                _ => v.groups.clone(),
+            };
+            let group = groups.into_iter().find(|g| has(&offers[0], 4, g));
+            let extra = v.extra.iter().find(|e| has(&offers[0], 6, e)).copied();
+            let ok = if extras { extra.is_some() || v.sloppy } else { !v.strict };
+            let Some(group) = group.filter(|_| ok) else {
+                error(14, &[]);
+                continue;
+            };
+            if group != key.0 {
+                error(17, &group.to_be_bytes());
+                continue;
+            }
+            let size = match group {
+                19 => 64,
+                20 => 96,
+                31 => 32,
+                14 => 256,
+                27 => 56,
+                _ => panic!("group {group}"),
+            };
+            assert_eq!(key.1, size);
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut chosen = vec![(1, 20), (2, 6), (4, group)];
+            chosen.extend(extra.map(|e| (6, e)));
+            let mut sa = vec![0, 0, 0, 8 + 8 * chosen.len() as u8, 1, 1, 0, chosen.len() as u8];
+            for (kind, id) in chosen {
+                sa.extend([3, 0, 0, 8, kind, 0, 0, id as u8]);
+            }
+            let mut b = vec![if v.ppk { 41 } else { 0 }, 0, 0, 4 + sa.len() as u8];
+            b.extend(sa);
+            if v.ppk && asks(16435) {
+                b.extend([0, 0, 0, 8, 0, 0]);
+                b.extend(16435u16.to_be_bytes());
+            }
+            reply(33, &b);
+        }
+    });
+    (addr, open)
+}
+
+#[test]
+fn ipsec() {
+    let new = |groups: &[u16], extra: &[u16]| Vpn {
+        groups: groups.to_vec(),
+        extra: extra.to_vec(),
+        ..Default::default()
+    };
+    let kex = "Post-quantum key exchange";
+    let old = "Classical key exchange removed";
+    for (v, pq, groups, want) in [
+        (new(&[31, 20], &[36, 37]), "ML-KEM-1024, ML-KEM-768", "X25519, P-384", (Pass, Fail)),
+        (new(&[20], &[36]), "ML-KEM-768", "P-384", (Warn, Warn)),
+        (new(&[14, 2], &[]), "", "MODP-2048, MODP-1024", (Fail, Fail)),
+        (Vpn { strict: true, ..new(&[20], &[37]) }, "ML-KEM-1024", "", (Pass, Pass)),
+        (Vpn { sloppy: true, ..new(&[19], &[]) }, "", "P-256", (Fail, Fail)),
+        (Vpn { beside: Some(20), ..new(&[14], &[37]) }, "ML-KEM-1024", "MODP-2048", (Pass, Fail)),
+        (Vpn { cookie: true, ..new(&[19], &[35]) }, "ML-KEM-512", "P-256", (Warn, Fail)),
+        (Vpn { ppk: true, ..new(&[19], &[]) }, "", "P-256", (Fail, Fail)),
+        (Vpn { unknown: Some(7), ..new(&[19], &[]) }, "", "P-256", (Fail, Fail)),
+        (Vpn { unknown: Some(0), ..new(&[19], &[]) }, "", "P-256", (Fail, Fail)),
+        // It takes the group that is meant to be refused.
+        (new(&[27, 19], &[37]), "ML-KEM-1024", "brainpoolP224r1, P-256", (Pass, Fail)),
+    ] {
+        let decoy = v.groups[0] == 27;
+        let ppk = v.ppk;
+        let (addr, open) = vpn(v);
+        let r = crate::ike::scan(&addr, limits(1));
+        assert_eq!(r.error, "");
+        assert_eq!(r.algorithms["ike_pqc"].join(", "), pq);
+        assert_eq!(r.algorithms["ike_group"].join(", "), groups);
+        assert_eq!((status(&r, kex), status(&r, old)), want, "{pq} {groups}");
+        assert_eq!(r.pqc_key_exchange, !pq.is_empty());
+        assert_eq!(r.advice.is_empty(), !pq.is_empty());
+        assert_eq!(r.findings[0].detail.contains("RFC 8784"), ppk);
+        assert_eq!(r.weak().join(""), if groups.contains("1024") { "MODP-1024" } else { "" });
+        if !decoy {
+            // Some servers block a computer after five.
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 1);
+        }
+    }
+    // It knows neither this computer nor its proposals.
+    let r = crate::ike::scan(&vpn(new(&[], &[])).0, limits(1));
+    assert!(r.error.contains("declined everything"), "{}", r.error);
+    // Nobody answers, or nobody is there.
+    let quiet = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = quiet.local_addr().unwrap().to_string();
+    let r = crate::ike::scan(&addr, limits(1));
+    assert!(r.silent && !r.closed && r.error.starts_with("no answer"), "{}", r.error);
+    drop(quiet);
+    let r = crate::ike::scan(&addr, limits(1));
+    assert!(r.silent, "{}", r.error);
+}
+
+#[test]
+fn malformed_ike_is_rejected() {
+    use crate::ike::{Answer, parse};
+    let spi = [1; 8];
+    let mut m = [[1; 8], [7; 8], [41, 0x20, 34, 0x20, 0, 0, 0, 0]].concat();
+    m.extend([0, 0, 0, 38, 0, 0, 0, 10, 0, 0, 0, 17, 0, 20]);
+    assert_eq!(parse(&m, spi), Some(Ok(Answer::Wants(20))));
+    assert_eq!(parse(&m, [2; 8]), None);
+    for i in 0..m.len() {
+        assert_eq!(parse(&m[..i], spi), None);
+        // Any byte can be wrong, without a crash.
+        for b in [0, 1, 3, 33, 255] {
+            let mut m = m.clone();
+            m[i] = b;
+            let _ = parse(&m, spi);
+        }
+    }
+    m[31] = 3; // shorter than its own header
+    assert_eq!(parse(&m, spi), None);
 }
 
 #[test]

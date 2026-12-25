@@ -207,6 +207,7 @@ fn is_weak(kind: &str, name: &str) -> bool {
         "cipher" => has(&["3DES", "RC4", "3des", "arcfour", "blowfish", "cast128", "-cbc"]),
         "mac" => has(&["md5"]),
         "key_exchange" => name == "secp192r1",
+        "ike_group" => name.strip_prefix("MODP-").is_some_and(|n| n.split('-').take(1).any(small)),
         "certificate_signature" => has(&["MD5", "SHA1"]),
         "certificate_key" | "ca_key" => name.strip_prefix("RSA-").is_some_and(small),
         "rsa_host_key_bits" | "dhe" => name.split(['-', ' ']).any(small),
@@ -312,6 +313,55 @@ pub fn group(id: u16) -> Option<&'static Group> {
 
 pub fn group_status(name: &str) -> Status {
     GROUPS.iter().find(|g| g.name == name).map_or(Fail, |g| g.status)
+}
+
+// IPsec: CNSA 1.0 is RFC 9206. The ids are those of IKEv2.
+
+pub struct IkeGroup {
+    pub id: u16,
+    pub name: &'static str,
+    /// Status of accepting the group without ML-KEM.
+    pub status: Status,
+}
+
+/// ML-KEM-1024, ML-KEM-768 and ML-KEM-512.
+pub const IKE_PQ: &[u16] = &[37, 36, 35];
+
+#[rustfmt::skip]
+pub const IKE_GROUPS: &[IkeGroup] = &[
+    IkeGroup { id: 37, name: "ML-KEM-1024", status: Pass },
+    IkeGroup { id: 36, name: "ML-KEM-768", status: Warn },
+    IkeGroup { id: 35, name: "ML-KEM-512", status: Warn },
+    IkeGroup { id: 20, name: "P-384", status: Warn },
+    IkeGroup { id: 21, name: "P-521", status: Warn },
+    IkeGroup { id: 15, name: "MODP-3072", status: Warn },
+    IkeGroup { id: 16, name: "MODP-4096", status: Warn },
+    IkeGroup { id: 17, name: "MODP-6144", status: Warn },
+    IkeGroup { id: 18, name: "MODP-8192", status: Warn },
+    IkeGroup { id: 31, name: "X25519", status: Fail },
+    IkeGroup { id: 19, name: "P-256", status: Fail },
+    IkeGroup { id: 32, name: "X448", status: Fail },
+    IkeGroup { id: 14, name: "MODP-2048", status: Fail },
+    IkeGroup { id: 28, name: "brainpoolP256r1", status: Fail },
+    IkeGroup { id: 29, name: "brainpoolP384r1", status: Fail },
+    IkeGroup { id: 30, name: "brainpoolP512r1", status: Fail },
+    IkeGroup { id: 26, name: "P-224", status: Fail },
+    IkeGroup { id: 25, name: "P-192", status: Fail },
+    IkeGroup { id: 24, name: "MODP-2048-256", status: Fail },
+    IkeGroup { id: 23, name: "MODP-2048-224", status: Fail },
+    IkeGroup { id: 22, name: "MODP-1024-160", status: Fail },
+    IkeGroup { id: 5, name: "MODP-1536", status: Fail },
+    IkeGroup { id: 2, name: "MODP-1024", status: Fail },
+    IkeGroup { id: 1, name: "MODP-768", status: Fail },
+];
+
+pub fn ike_group_name(id: u16) -> &'static str {
+    // The only other one that the scan may find.
+    IKE_GROUPS.iter().find(|g| g.id == id).map_or("brainpoolP224r1", |g| g.name)
+}
+
+pub fn ike_group_status(name: &str) -> Status {
+    IKE_GROUPS.iter().find(|g| g.name == name).map_or(Fail, |g| g.status)
 }
 
 pub type Suite = (u16, &'static str);

@@ -1,9 +1,10 @@
-//! Checks SSH and TLS servers against the NSA advisory "Immediate Actions to
+//! Checks SSH, TLS and IPsec servers against the NSA advisory "Immediate Actions to
 //! Push Toward Post-Quantum" (PP-26-4956, December 2026).
 
 mod advice;
 mod cert;
 mod client;
+mod ike;
 mod login;
 mod net;
 mod policy;
@@ -28,13 +29,13 @@ const ADVISORY: &str = "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0
 
 const USAGE: &str = "usage: kexcheck [flags] target...
 
-Checks whether SSH and TLS servers follow the NSA cybersecurity advisory
+Checks whether SSH, TLS and IPsec servers follow the NSA cybersecurity advisory
 \"Immediate Actions to Push Toward Post-Quantum\" (PP-26-4956, December 2026):
 https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF
 
 A target is host, host:port, or scheme://host[:port] with scheme ssh, tls,
-https, smtp, imap or pop3 (the last three use STARTTLS). A bare host is
-scanned as SSH on 22 and TLS on 443.
+https, smtp, imap, pop3 (these three use STARTTLS) or ike (an IPsec VPN with
+IKEv2). A bare host is scanned as SSH on 22 and TLS on 443.
 
 A network such as 192.168.1.0/24, ssh://192.168.1.0/24 or
 tls://192.168.1.0:8443/24 gives one line for each server that answers.
@@ -121,9 +122,10 @@ impl Target {
                 (Some("smtp"), _) | (None, Some(25 | 587)) => new("smtp", 25),
                 (Some("imap"), _) | (None, Some(143)) => new("imap", 143),
                 (Some("pop3"), _) | (None, Some(110)) => new("pop3", 110),
+                (Some("ike"), _) | (None, Some(500 | 4500)) => new("ike", 500),
                 (Some("tls" | "https"), _) | (None, _) => new("tls", 443),
                 _ => {
-                    let known = "use ssh, tls, https, smtp, imap or pop3";
+                    let known = "use ssh, tls, https, smtp, imap, pop3 or ike";
                     return Err(format!("{arg:?}: unknown scheme ({known})"));
                 }
             }],
@@ -132,6 +134,9 @@ impl Target {
         let bits = path.parse::<u32>().ok().filter(|_| scheme != Some("https"));
         let is_ip = host.contains(':') || host.parse::<Ipv4Addr>().is_ok();
         let Some(bits) = bits.filter(|_| is_ip) else { return Ok(targets) };
+        if targets[0].scheme == "ike" {
+            return Err(format!("{arg:?}: networks cannot be scanned for VPNs yet"));
+        }
         let addresses = network(host, bits).map_err(|e| format!("{arg:?}: {e}"))?;
         let mut all = Vec::new();
         for ip in addresses {
@@ -160,6 +165,7 @@ impl Target {
                 ssh::scan(&addr, &self.host, self.port, user, local, limits)
             }
             "tls" => tls::scan(&addr, &self.host, "", limits),
+            "ike" => ike::scan(&addr, limits),
             starttls => tls::scan(&addr, &self.host, starttls, limits),
         }
     }
