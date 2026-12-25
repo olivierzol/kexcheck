@@ -1,13 +1,13 @@
 [package]
 name = "kexcheck"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Checks SSH and TLS servers against the NSA post-quantum advisory PP-26-4956"
+description = "Checks SSH, TLS and IPsec servers against the NSA post-quantum advisory PP-26-4956"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/olivierzol/kexcheck"
 readme = "../README.md"
-keywords = ["post-quantum", "ssh", "tls", "cnsa", "security"]
+keywords = ["post-quantum", "ssh", "tls", "ipsec", "cnsa"]
 categories = ["command-line-utilities", "cryptography", "network-programming"]
 
 [dependencies]

@@ -4,7 +4,7 @@ Checks whether SSH, TLS and IPsec servers follow the NSA advisory
 [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF)
 (PP-26-4956, December 2026). No login needed.
 
-- **One report for SSH and TLS**, with what the NSA asks for next to each check that does not pass.
+- **One report for SSH, TLS and IPsec VPNs**, with what the NSA asks for next to each check that does not pass.
 - **What is urgent and what is not**: post-quantum key exchange first, the strict settings as an option.
 - **How to fix it**: settings matched to your OpenSSH or Apache server, with the commands to test and undo
   them, and settings for nginx, Postfix and Dovecot.
