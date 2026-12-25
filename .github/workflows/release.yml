@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/third-party-licenses.py
       - rust/Cargo.toml
       - rust/Cargo.lock
   workflow_dispatch:
@@ -69,6 +70,10 @@ jobs:
         run: |
           mkdir -p "dist/$NAME"
           cp "target/$TARGET/release/kexcheck" LICENSE-MIT LICENSE-APACHE "dist/$NAME"
+          cp "$(rustc --print sysroot)"/share/doc/rust*/COPYRIGHT-library.html "dist/$NAME/RUST-LICENSES.html"
+          extra=()
+          if [ "$RUNNER_OS" = Linux ]; then extra=("musl=/usr/share/doc/musl-dev/copyright"); fi
+          python3 ../.github/third-party-licenses.py "$TARGET" "dist/$NAME/THIRD-PARTY-LICENSES.txt" "${extra[@]}"
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
       - name: Start the program from the archive
         run: |
