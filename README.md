@@ -1,6 +1,6 @@
 # kexcheck
 
-Checks whether SSH and TLS servers follow the NSA advisory
+Checks whether SSH, TLS and IPsec servers follow the NSA advisory
 [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF)
 (PP-26-4956, December 2026). No login needed.
 
@@ -34,8 +34,8 @@ kexcheck example.com
 ```
 
 Other targets look like `ssh://bastion.example.com:2222` or `smtp://mail.example.com:587`.
-A bare host is scanned as SSH on 22 and TLS on 443, and if only one of them is open the other is skipped. Schemes: `ssh`, `tls`, `https`, and `smtp`,
-`imap`, `pop3` (STARTTLS). `-f hosts.txt` reads targets from a file. `-json` prints every algorithm
+A bare host is scanned as SSH on 22 and TLS on 443, and if only one of them is open the other is skipped. Schemes: `ssh`, `tls`, `https`, `smtp`,
+`imap` and `pop3` (STARTTLS), and `ike` ([IPsec VPNs](#ipsec-vpns)). `-f hosts.txt` reads targets from a file. `-json` prints every algorithm
 found, which serves as the inventory of action 1.
 
 The report starts with the result, then gives the checks, the worst ones first, and ends with what to
@@ -78,7 +78,7 @@ It also accepts P-521 (action 1) and, for TLS, hybrid key exchange as in RFC 100
 | 2 TLS 1.3 | versions, key exchange groups (TLS 1.2 and 1.3), cipher suites |
 | 3 CAs | keys of the CA certificates the server sends |
 | 4 Certificates | server key, chain signatures, SSH host keys and RSA size |
-| 5 Enable PQC | SSH key exchange, classical methods left on |
+| 5 Enable PQC | SSH and IPsec key exchange, classical methods left on |
 | 6 Triage | not checked, it is a process |
 
 ## Recommendations
@@ -122,6 +122,27 @@ sites shows the settings of its default site.
 
 Such a scan looks like an attack to intrusion prevention, which may block your computer for a while. Scan
 only networks you are allowed to test.
+
+### IPsec VPNs
+
+```bash
+kexcheck ike://vpn.example.com
+```
+
+This asks an IPsec VPN with IKEv2 whether it accepts ML-KEM next to a classical key exchange (RFC 9370),
+and which classical methods it accepts without ML-KEM. The port is 500 unless you give another one. There is
+no login, so it does not show the certificates. It does not check encryption and hashes yet.
+
+- **No answer** proves nothing: many VPNs only answer computers they know.
+- **Do not repeat a scan too often.** strongSwan stops answering after 5 open connections from one computer, for
+  about half a minute. A scan sends 5 to 25 small requests, but normally opens only one connection.
+- ML-KEM is found when it is the first additional key exchange, the usual place. A VPN that requires it elsewhere,
+  or requires two, seems to decline everything.
+
+Tested with strongSwan 6.2.
+
+Other VPNs: for one that uses TLS, `kexcheck tls://vpn.example.com` checks the TLS part. WireGuard does not
+answer strangers, so it cannot be scanned.
 
 ### Logging in
 
@@ -194,7 +215,7 @@ draft-becker-cnsa2-ssh-profile (CNSA 2.0). `mlkem768x25519-sha256` is therefore 
 - Certificate trust, expiry and host names are not checked, only algorithms.
 - Apache is not recognized if it only has old CBC ciphers: the settings are then for nginx.
 - One certificate chain is read per server, even if it has both RSA and ECDSA ones.
-- IPsec, Wi-Fi, code signing, QUIC and SSH user keys are not covered.
+- Wi-Fi, code signing, QUIC and SSH user keys are not covered, and IPsec only in part.
 - A TLS scan opens a few dozen short connections, one of them with a `HEAD` request for the home page
   (not with STARTTLS). An SSH scan opens one, plus one with `-login`.
 - Intrusion prevention or fail2ban may notice and block you for a while. One common rule counts 5 SSH

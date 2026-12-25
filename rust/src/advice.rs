@@ -91,6 +91,7 @@ pub fn advise(r: &Report) -> Vec<Advice> {
         "ssh" => ssh(r),
         "tls" if r.product.starts_with("Apache") => apache(r),
         "tls" => nginx(r),
+        "ike" => vpn(r),
         _ => mail(r),
     }
 }
@@ -632,6 +633,18 @@ fn nginx(r: &Report) -> Vec<Advice> {
     ];
     steps.push(apply);
     steps
+}
+
+fn vpn(r: &Report) -> Vec<Advice> {
+    if r.pqc_key_exchange {
+        return Vec::new();
+    }
+    let title = "Do now: turn on post-quantum key exchange and keep the rest";
+    let notes = [
+        "On a firewall or another VPN device, update its system, then look for ML-KEM or RFC 9370 in its IKE settings, or ask the vendor.",
+        "With strongSwan 6.0 or later, put this proposal first in swanctl.conf and keep your current ones after it. The other side needs it too:",
+    ];
+    vec![step(title, &notes, &["proposals = aes256gcm16-prfsha384-ecp384-ke1_mlkem1024"])]
 }
 
 fn mail(r: &Report) -> Vec<Advice> {
