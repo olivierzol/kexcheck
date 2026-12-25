@@ -1,6 +1,6 @@
 [package]
 name = "kexcheck"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Checks SSH, HTTPS, mail and IPsec VPN servers for post-quantum key exchange, based on NSA advisory PP-26-4956"
