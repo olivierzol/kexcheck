@@ -221,7 +221,7 @@ impl Page {
         for (word, text) in [
             (
                 "not approved",
-                "In neither of the NSA's lists, CNSA 2.0 and CNSA 1.0. That does not mean that it is broken today.",
+                "In neither of the NSA's lists, CNSA 2.0 and CNSA 1.0. That alone does not mean that it is broken today: RESULT names what is weak today.",
             ),
             (
                 "interim only",
