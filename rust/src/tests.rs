@@ -419,6 +419,7 @@ fn ipsec() {
         (new(&[31, 20], &[36, 37]), "ML-KEM-1024, ML-KEM-768", "X25519, P-384", (Pass, Fail)),
         (new(&[20], &[36]), "ML-KEM-768", "P-384", (Warn, Warn)),
         (new(&[14, 2], &[]), "", "MODP-2048, MODP-1024", (Fail, Fail)),
+        (new(&[14, 2], &[37]), "ML-KEM-1024", "MODP-2048, MODP-1024", (Pass, Fail)),
         (Vpn { strict: true, ..new(&[20], &[37]) }, "ML-KEM-1024", "", (Pass, Pass)),
         (Vpn { sloppy: true, ..new(&[19], &[]) }, "", "P-256", (Fail, Fail)),
         (Vpn { beside: Some(20), ..new(&[14], &[37]) }, "ML-KEM-1024", "MODP-2048", (Pass, Fail)),
@@ -438,7 +439,12 @@ fn ipsec() {
         assert_eq!(r.algorithms["ike_group"].join(", "), groups);
         assert_eq!((status(&r, kex), status(&r, old)), want, "{pq} {groups}");
         assert_eq!(r.pqc_key_exchange, !pq.is_empty());
-        assert_eq!(r.advice.is_empty(), !pq.is_empty());
+        let weak = r.weak().join(", ");
+        let titles: Vec<bool> = r.advice.iter().map(|a| a.is_urgent()).collect();
+        let want = [(pq.is_empty(), true), (!weak.is_empty(), false)];
+        assert_eq!(titles, want.iter().filter(|w| w.0).map(|w| w.1).collect::<Vec<_>>());
+        assert!(weak.is_empty() || r.summary.ends_with(&weak));
+        assert!(weak.is_empty() || r.advice.last().unwrap().notes[0].contains(&weak));
         assert_eq!(r.findings[0].detail.contains("RFC 8784"), ppk);
         assert_eq!(r.weak().join(""), if groups.contains("1024") { "MODP-1024" } else { "" });
         if !decoy {
@@ -870,6 +876,14 @@ fn summary_says_what_is_left() {
         // The first recommendation is still to be done.
         (&urgent, gcm, 3072, "", Some("Do now: make Macs use post-quantum key exchange")),
         (&["curve25519-sha256"], gcm, 3072, "", Some("Do now: turn on post-quantum key exchange")),
+        // Weak methods are named even then.
+        (
+            &["curve25519-sha256"],
+            cbc,
+            3072,
+            "Start with the first recommendation. Some of the rest is weak even today. Replace it or\nturn it off: 3des-cbc",
+            Some("Do now: turn on post-quantum key exchange"),
+        ),
     ] {
         let k = KexInit {
             kex: list(kex),
@@ -916,6 +930,11 @@ fn weak_today() {
         ("host_key", "ssh-rsa", true),
         ("host_key", "ssh-ed25519", false),
         ("mac", "hmac-md5-96", true),
+        ("ike_group", "MODP-1536", true),
+        ("ike_group", "MODP-1024-160", true),
+        ("ike_group", "P-192", true),
+        ("ike_group", "MODP-2048-256", false),
+        ("ike_group", "P-256", false),
     ] {
         let mut r = Report::default();
         r.algorithms.insert(kind, list(&[name]));

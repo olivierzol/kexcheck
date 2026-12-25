@@ -152,18 +152,22 @@ impl Report {
     /// Call it last, because it depends on the advice.
     pub fn summarize(&mut self) {
         let weak = self.weak();
+        let names = brief(&weak.iter().map(String::as_str).collect::<Vec<_>>());
         self.summary = if self.worst() != Fail {
             "Nothing has to change now. WARN lines are fine until stronger methods are available."
                 .into()
         } else if !self.pqc_key_exchange || self.advice.iter().any(Advice::is_urgent) {
-            return; // the first recommendation says what to do
+            if weak.is_empty() {
+                return; // the first recommendation says what to do
+            }
+            format!(
+                "Start with the first recommendation. Some of the rest is weak even today. Replace it or\nturn it off: {names}"
+            )
         } else if weak.is_empty() {
             "The urgent part is done: post-quantum key exchange is on. The FAIL lines left are not weak\ntoday. They matter if you must follow the advisory, as US National Security Systems do.".into()
         } else {
-            let weak: Vec<&str> = weak.iter().map(String::as_str).collect();
             format!(
-                "Post-quantum key exchange is on, but some of the rest is weak even today. Replace it or\nturn it off: {}",
-                brief(&weak)
+                "Post-quantum key exchange is on, but some of the rest is weak even today. Replace it or\nturn it off: {names}"
             )
         };
     }
@@ -207,6 +211,7 @@ fn is_weak(kind: &str, name: &str) -> bool {
         "cipher" => has(&["3DES", "RC4", "3des", "arcfour", "blowfish", "cast128", "-cbc"]),
         "mac" => has(&["md5"]),
         "key_exchange" => name == "secp192r1",
+        "ike_group" if name == "P-192" => true,
         "ike_group" => name.strip_prefix("MODP-").is_some_and(|n| n.split('-').take(1).any(small)),
         "certificate_signature" => has(&["MD5", "SHA1"]),
         "certificate_key" | "ca_key" => name.strip_prefix("RSA-").is_some_and(small),

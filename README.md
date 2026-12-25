@@ -55,9 +55,9 @@ The advisory targets US National Security Systems, so almost every public server
 If you are not bound by it, the line to act on first is "post-quantum key exchange": without it,
 traffic recorded today can be decrypted once a quantum computer exists.
 
-Once that is done, the report says so and calls the strict settings optional, unless something left is
-weak even today, such as TLS 1.0, 3DES, SHA-1 signatures or RSA keys under 2048 bits. In JSON this
-sentence is `summary`.
+The report always names what is weak even today, such as TLS 1.0, 3DES, SHA-1 signatures, or RSA keys
+and Diffie-Hellman groups under 2048 bits. If nothing is, and post-quantum key exchange is on, it says
+so and calls the strict settings optional. In JSON this is `summary`.
 
 Every check that does not pass says what the advisory asks for, with the number of the action
 ("NSA action 2"). In JSON this is `nsa` and `action`. The approved algorithms come from the two tables in

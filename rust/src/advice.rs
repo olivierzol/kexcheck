@@ -636,15 +636,26 @@ fn nginx(r: &Report) -> Vec<Advice> {
 }
 
 fn vpn(r: &Report) -> Vec<Advice> {
-    if r.pqc_key_exchange {
-        return Vec::new();
+    let mut steps = Vec::new();
+    if !r.pqc_key_exchange {
+        let title = "Do now: turn on post-quantum key exchange and keep the rest";
+        let notes = [
+            "On a firewall or another VPN device, update its system, then look for ML-KEM or RFC 9370 in its IKE settings, or ask the vendor.",
+            "With strongSwan 6.0 or later, put this proposal first in swanctl.conf and keep your current ones after it. The other side needs it too:",
+        ];
+        let config = ["proposals = aes256gcm16-prfsha384-ecp384-ke1_mlkem1024"];
+        steps.push(step(title, &notes, &config));
     }
-    let title = "Do now: turn on post-quantum key exchange and keep the rest";
-    let notes = [
-        "On a firewall or another VPN device, update its system, then look for ML-KEM or RFC 9370 in its IKE settings, or ask the vendor.",
-        "With strongSwan 6.0 or later, put this proposal first in swanctl.conf and keep your current ones after it. The other side needs it too:",
-    ];
-    vec![step(title, &notes, &["proposals = aes256gcm16-prfsha384-ecp384-ke1_mlkem1024"])]
+    let weak = r.weak();
+    if !weak.is_empty() {
+        let remove = format!("Remove these from the IKE proposals: {}.", weak.join(", "));
+        let notes = [
+            &remove,
+            "Devices that support nothing else can no longer connect, so first make sure that they all have a stronger group: P-384, or MODP with at least 3072 bits.",
+        ];
+        steps.push(step("Turn off the groups that are weak even today", &notes, &[]));
+    }
+    steps
 }
 
 fn mail(r: &Report) -> Vec<Advice> {
