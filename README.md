@@ -166,7 +166,7 @@ certificates and the settings of the VPN traffic itself (ESP) are agreed after t
 
 - **No answer** proves nothing: many VPNs only answer computers they know.
 - **Do not repeat a scan too often.** strongSwan stops answering after 5 open connections from one computer, for
-  about half a minute. A scan sends about 25 to 65 small requests, but normally opens only one connection.
+  about half a minute. A scan usually sends 25 to 70 small requests, but normally opens only one connection.
 - ML-KEM is found when it is the first additional key exchange, the usual place. A VPN that requires it elsewhere,
   or requires two, seems to decline everything.
 

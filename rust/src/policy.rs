@@ -218,7 +218,8 @@ fn is_weak(kind: &str, name: &str) -> bool {
         "host_key" => name.starts_with("ssh-rsa") || name.starts_with("ssh-dss"),
         "cipher" => has(&["3DES", "RC4", "3des", "arcfour", "blowfish", "cast128", "-cbc"]),
         "mac" => has(&["md5"]),
-        "ike_cipher" => has(&["DES"]),
+        // 64-bit blocks, like 3DES.
+        "ike_cipher" => has(&["DES", "Blowfish", "CAST"]),
         "ike_prf" | "ike_integrity" => has(&["MD5"]),
         "key_exchange" => name == "secp192r1",
         "ike_group" if name == "P-192" => true,

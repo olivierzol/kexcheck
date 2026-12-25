@@ -66,6 +66,31 @@ const PLAIN: &[Cipher] = &[
     (3, 0, "3DES"),
     (2, 0, "DES"),
 ];
+/// Hardly used, so one question asks for all of them first.
+const RARE_AEAD: &[Cipher] = &[
+    (19, 192, "AES-192-GCM-12"),
+    (18, 192, "AES-192-GCM-8"),
+    (16, 192, "AES-192-CCM"),
+    (15, 256, "AES-256-CCM-12"),
+    (15, 192, "AES-192-CCM-12"),
+    (15, 128, "AES-128-CCM-12"),
+    (14, 256, "AES-256-CCM-8"),
+    (14, 192, "AES-192-CCM-8"),
+    (14, 128, "AES-128-CCM-8"),
+];
+const RARE_PLAIN: &[Cipher] = &[
+    (13, 192, "AES-192-CTR"),
+    (23, 256, "Camellia-256-CBC"),
+    (23, 192, "Camellia-192-CBC"),
+    (23, 128, "Camellia-128-CBC"),
+    (24, 256, "Camellia-256-CTR"),
+    (24, 192, "Camellia-192-CTR"),
+    (24, 128, "Camellia-128-CTR"),
+    (7, 256, "Blowfish-256"),
+    (7, 192, "Blowfish-192"),
+    (7, 128, "Blowfish-128"),
+    (6, 128, "CAST-128"),
+];
 /// To derive the keys.
 const PRFS: &[Hash] = &[
     (7, "HMAC-SHA-512"),
@@ -97,7 +122,7 @@ struct Offer {
     extra: Vec<u16>,
 }
 
-/// Every cipher and hash. Two proposals, because the two kinds of ciphers cannot
+/// Every usual cipher and hash. Two proposals, because the two kinds of ciphers cannot
 /// be mixed in one.
 fn everything(groups: &[u16], extra: &[u16]) -> Vec<Offer> {
     [(AEAD, &[][..]), (PLAIN, INTEGS)]
@@ -549,17 +574,21 @@ fn algorithms(p: &Prober, f: &mut Facts, classical: &[u16]) -> Result<()> {
     };
 
     let (mut aead, mut plain, mut prfs, mut integs) = (vec![], vec![], vec![], vec![]);
-    if accepts(AEAD, &[], PRFS, &[])? {
-        for c in AEAD {
-            if accepts(&[*c], &[], PRFS, &[])? {
-                aead.push(*c);
+    for family in [AEAD, RARE_AEAD] {
+        if accepts(family, &[], PRFS, &[])? {
+            for c in family {
+                if accepts(&[*c], &[], PRFS, &[])? {
+                    aead.push(*c);
+                }
             }
         }
     }
-    if accepts(&[], PLAIN, PRFS, INTEGS)? {
-        for c in PLAIN {
-            if accepts(&[], &[*c], PRFS, INTEGS)? {
-                plain.push(*c);
+    for family in [PLAIN, RARE_PLAIN] {
+        if accepts(&[], family, PRFS, INTEGS)? {
+            for c in family {
+                if accepts(&[], &[*c], PRFS, INTEGS)? {
+                    plain.push(*c);
+                }
             }
         }
     }

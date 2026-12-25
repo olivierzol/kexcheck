@@ -398,7 +398,7 @@ fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                 }
                 let cipher = ciphers.into_iter().find(|c| o.contains(&(1, c.0, c.1)))?;
                 v.prfs.iter().find(|h| has(o, 2, h))?;
-                let aead = matches!(cipher.0, 14..=20 | 28);
+                let aead = matches!(cipher.0, 14..=16 | 18..=20 | 28);
                 assert_eq!(aead, !o.iter().any(|t| t.0 == 3), "integrity with the wrong cipher");
                 if !aead {
                     v.integs.iter().find(|h| has(o, 3, h))?;
@@ -521,6 +521,10 @@ fn ipsec_ciphers_and_hashes() {
     let cbc = Vpn { ciphers: vec![(12, 256)], prfs: vec![6], integs: vec![13], ..good.clone() };
     let mixed = Vpn { only_beside: vec![(28, 0)], ..good.clone() };
     let strict = Vpn { strict: true, ..good.clone() };
+    // Only one cipher that hardly anyone uses, next to a good one.
+    let rare = Vpn { ciphers: vec![(20, 256), (16, 192)], ..good.clone() };
+    let camellia =
+        Vpn { integs: vec![14], ciphers: vec![(20, 256), (23, 256), (6, 128)], ..good.clone() };
     let every = Vpn {
         ciphers: vec![(20, 256), (20, 128), (18, 256), (2, 0), (12, 256)],
         prfs: vec![1, 2, 4, 5, 6, 7, 8],
@@ -532,6 +536,15 @@ fn ipsec_ciphers_and_hashes() {
         (&good, (Pass, Pass), "AES-256-GCM", hashes, "", ""),
         (&strict, (Pass, Pass), "AES-256-GCM", hashes, "", ""),
         (&mixed, (Fail, Pass), "AES-256-GCM, ChaCha20-Poly1305", hashes, "", ""),
+        (&rare, (Fail, Pass), "AES-256-GCM, AES-192-CCM", hashes, "", ""),
+        (
+            &camellia,
+            (Fail, Pass),
+            "AES-256-GCM, Camellia-256-CBC, CAST-128",
+            hashes,
+            "HMAC-SHA-512",
+            "CAST-128",
+        ),
         (&cbc, (Warn, Pass), "AES-256-CBC", "HMAC-SHA-384", "HMAC-SHA-384", ""),
         (
             &old,
