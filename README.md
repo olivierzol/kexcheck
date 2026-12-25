@@ -27,7 +27,13 @@ git clone https://github.com/olivierzol/kexcheck.git
 cargo install --locked --path kexcheck/rust
 ```
 
-Then:
+Releases after 0.2.0 will also have [ready-made programs](https://github.com/olivierzol/kexcheck/releases) for Linux
+and macOS (x86_64 and arm64), which need neither Rust nor a C compiler. Version 0.2.0 has none.
+
+The macOS programs will not be signed with an Apple developer certificate or notarized. macOS blocks such a program
+if it was downloaded with a browser and unpacked in the Finder. Unpacked with `tar` in the Terminal, it ran on macOS 27.
+
+Once it is installed:
 
 ```bash
 kexcheck example.com
