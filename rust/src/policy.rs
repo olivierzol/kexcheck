@@ -60,9 +60,11 @@ fn advisory(check: &str) -> &'static str {
             "move to post-quantum certificate authorities. In the interim: P-384, or RSA with 3072 bits."
         }
         "Ciphers" | "Cipher suites" => {
-            "use AES with 256-bit keys. The CNSA profiles for TLS and SSH only list it in GCM mode."
+            "use AES with 256-bit keys. The CNSA profiles for TLS, SSH and IPsec only list it in GCM mode."
         }
-        "MACs" => "find algorithms that are not approved. Approved hashes: SHA-384 and SHA-512.",
+        "MACs" | "Hashes" => {
+            "find algorithms that are not approved. Approved hashes: SHA-384 and SHA-512."
+        }
         "TLS 1.3" | "Old TLS versions off" => {
             "use TLS 1.3 where possible, otherwise TLS 1.2 with the interim algorithms."
         }
@@ -146,7 +148,13 @@ impl Report {
                 "certificate_signature" => format!("{n} signature"),
                 _ => n.clone(),
             })
-            .collect()
+            .fold(Vec::new(), |mut l, n| {
+                // A hash can have two uses.
+                if !l.contains(&n) {
+                    l.push(n);
+                }
+                l
+            })
     }
 
     /// Call it last, because it depends on the advice.
@@ -210,6 +218,8 @@ fn is_weak(kind: &str, name: &str) -> bool {
         "host_key" => name.starts_with("ssh-rsa") || name.starts_with("ssh-dss"),
         "cipher" => has(&["3DES", "RC4", "3des", "arcfour", "blowfish", "cast128", "-cbc"]),
         "mac" => has(&["md5"]),
+        "ike_cipher" => has(&["DES"]),
+        "ike_prf" | "ike_integrity" => has(&["MD5"]),
         "key_exchange" => name == "secp192r1",
         "ike_group" if name == "P-192" => true,
         "ike_group" => name.strip_prefix("MODP-").is_some_and(|n| n.split('-').take(1).any(small)),
@@ -320,7 +330,8 @@ pub fn group_status(name: &str) -> Status {
     GROUPS.iter().find(|g| g.name == name).map_or(Fail, |g| g.status)
 }
 
-// IPsec: CNSA 1.0 is RFC 9206. The ids are those of IKEv2.
+// IPsec: CNSA 1.0 is RFC 9206, CNSA 2.0 is draft-guthrie-cnsa2-ipsec-profile. The
+// ids are those of IKEv2.
 
 pub struct IkeGroup {
     pub id: u16,
@@ -367,6 +378,19 @@ pub fn ike_group_name(id: u16) -> &'static str {
 
 pub fn ike_group_status(name: &str) -> Status {
     IKE_GROUPS.iter().find(|g| g.name == name).map_or(Fail, |g| g.status)
+}
+
+pub fn ike_cipher_status(name: &str) -> Status {
+    match name {
+        "AES-256-GCM" => Pass,
+        // 256-bit AES, but the CNSA profiles only list GCM with a full tag.
+        _ if name.starts_with("AES-256-") => Warn,
+        _ => Fail,
+    }
+}
+
+pub fn ike_hash_status(name: &str) -> Status {
+    if matches!(name, "HMAC-SHA-384" | "HMAC-SHA-512") { Pass } else { Fail }
 }
 
 pub type Suite = (u16, &'static str);

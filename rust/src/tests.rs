@@ -280,6 +280,14 @@ struct Vpn {
     ppk: bool,
     /// What it does with a proposal that has unknown transforms.
     unknown: Option<u16>,
+    /// Id and key size.
+    ciphers: Vec<(u16, u16)>,
+    prfs: Vec<u16>,
+    integs: Vec<u16>,
+    /// Ciphers that need an additional key exchange.
+    only_beside: Vec<(u16, u16)>,
+    /// Falls silent after the first complete request.
+    tired: bool,
 }
 
 /// Returns the address, and a counter of the connections it had to remember.
@@ -293,6 +301,10 @@ fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         let mut nonces: Vec<Vec<u8>> = Vec::new();
         loop {
             let (n, from) = socket.recv_from(&mut b).unwrap();
+            assert!(n < 1400, "{n} bytes may not fit in one packet");
+            if v.tired && count.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                continue;
+            }
             // On every port but 500, a marker comes first.
             let m = b[..n].strip_prefix(&[0; 4]).unwrap();
             let n = m.len();
@@ -311,7 +323,11 @@ fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                             let (end, total) = (i + n16(body, i + 2), body[i + 7]);
                             let (mut j, mut all) = (i + 8, Vec::new());
                             while j < end {
-                                all.push((body[j + 4], n16(body, j + 6) as u16));
+                                let size = match n16(body, j + 2) {
+                                    12 => n16(body, j + 10),
+                                    _ => 0,
+                                };
+                                all.push((body[j + 4], n16(body, j + 6) as u16, size as u16));
                                 assert_eq!(body[j] == 0, j + n16(body, j + 2) == end);
                                 j += n16(body, j + 2);
                             }
@@ -351,9 +367,12 @@ fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                     continue;
                 }
             }
-            assert!(offers.iter().flatten().any(|t| *t == (4, key.0)), "key for no offered group");
-            let has = |o: &[(u8, u16)], kind, id: &u16| o.contains(&(kind, *id));
-            let extras = offers[0].iter().any(|t| t.0 == 6);
+            assert!(
+                offers.iter().flatten().any(|t| *t == (4, key.0, 0)),
+                "key for no offered group"
+            );
+            let has = |o: &[(u8, u16, u16)], kind, id: &u16| o.contains(&(kind, *id, 0));
+            let extras = offers.iter().flatten().any(|t| t.0 == 6);
             assert_eq!(extras, asks(16438));
             if extras && v.extra.is_empty() && !v.sloppy {
                 match v.unknown {
@@ -363,14 +382,30 @@ fn vpn(v: Vpn) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                 }
                 continue;
             }
-            let groups = match v.beside {
-                Some(g) if extras => vec![g],
-                _ => v.groups.clone(),
+            // Takes the first proposal that has one of each.
+            let choose = |o: &Vec<(u8, u16, u16)>| {
+                let extras = o.iter().any(|t| t.0 == 6);
+                let groups = match v.beside {
+                    Some(g) if extras => vec![g],
+                    _ => v.groups.clone(),
+                };
+                let group = groups.into_iter().find(|g| has(o, 4, g))?;
+                let extra = v.extra.iter().find(|e| has(o, 6, e)).copied();
+                let ok = if extras { extra.is_some() || v.sloppy } else { !v.strict };
+                let mut ciphers = v.ciphers.clone();
+                if extras {
+                    ciphers.extend(&v.only_beside);
+                }
+                let cipher = ciphers.into_iter().find(|c| o.contains(&(1, c.0, c.1)))?;
+                v.prfs.iter().find(|h| has(o, 2, h))?;
+                let aead = matches!(cipher.0, 14..=20 | 28);
+                assert_eq!(aead, !o.iter().any(|t| t.0 == 3), "integrity with the wrong cipher");
+                if !aead {
+                    v.integs.iter().find(|h| has(o, 3, h))?;
+                }
+                ok.then_some((group, extra))
             };
-            let group = groups.into_iter().find(|g| has(&offers[0], 4, g));
-            let extra = v.extra.iter().find(|e| has(&offers[0], 6, e)).copied();
-            let ok = if extras { extra.is_some() || v.sloppy } else { !v.strict };
-            let Some(group) = group.filter(|_| ok) else {
+            let Some((group, extra)) = offers.iter().find_map(choose) else {
                 error(14, &[]);
                 continue;
             };
@@ -411,6 +446,8 @@ fn ipsec() {
     let new = |groups: &[u16], extra: &[u16]| Vpn {
         groups: groups.to_vec(),
         extra: extra.to_vec(),
+        ciphers: vec![(20, 256)],
+        prfs: vec![6],
         ..Default::default()
     };
     let kex = "Post-quantum key exchange";
@@ -443,7 +480,7 @@ fn ipsec() {
         let titles: Vec<bool> = r.advice.iter().map(|a| a.is_urgent()).collect();
         let want = [(pq.is_empty(), true), (!weak.is_empty(), false)];
         assert_eq!(titles, want.iter().filter(|w| w.0).map(|w| w.1).collect::<Vec<_>>());
-        assert!(weak.is_empty() || r.summary.ends_with(&weak));
+        assert!(weak.is_empty() || r.summary.contains(&format!("{weak}.\n")));
         assert!(weak.is_empty() || r.advice.last().unwrap().notes[0].contains(&weak));
         assert_eq!(r.findings[0].detail.contains("RFC 8784"), ppk);
         assert_eq!(r.weak().join(""), if groups.contains("1024") { "MODP-1024" } else { "" });
@@ -463,6 +500,72 @@ fn ipsec() {
     drop(quiet);
     let r = crate::ike::scan(&addr, limits(1));
     assert!(r.silent, "{}", r.error);
+}
+
+#[test]
+fn ipsec_ciphers_and_hashes() {
+    let old = Vpn {
+        groups: vec![14],
+        ciphers: vec![(12, 256), (12, 128), (3, 0)],
+        prfs: vec![5, 2, 1],
+        integs: vec![12, 2, 1],
+        ..Default::default()
+    };
+    let good = Vpn {
+        groups: vec![20],
+        extra: vec![37],
+        ciphers: vec![(20, 256)],
+        prfs: vec![7, 6],
+        ..Default::default()
+    };
+    let cbc = Vpn { ciphers: vec![(12, 256)], prfs: vec![6], integs: vec![13], ..good.clone() };
+    let mixed = Vpn { only_beside: vec![(28, 0)], ..good.clone() };
+    let strict = Vpn { strict: true, ..good.clone() };
+    let every = Vpn {
+        ciphers: vec![(20, 256), (20, 128), (18, 256), (2, 0), (12, 256)],
+        prfs: vec![1, 2, 4, 5, 6, 7, 8],
+        integs: vec![14],
+        ..good.clone()
+    };
+    let hashes = "HMAC-SHA-512, HMAC-SHA-384";
+    for (v, want, ciphers, prfs, integs, weak) in [
+        (&good, (Pass, Pass), "AES-256-GCM", hashes, "", ""),
+        (&strict, (Pass, Pass), "AES-256-GCM", hashes, "", ""),
+        (&mixed, (Fail, Pass), "AES-256-GCM, ChaCha20-Poly1305", hashes, "", ""),
+        (&cbc, (Warn, Pass), "AES-256-CBC", "HMAC-SHA-384", "HMAC-SHA-384", ""),
+        (
+            &old,
+            (Fail, Fail),
+            "AES-256-CBC, AES-128-CBC, 3DES",
+            "HMAC-SHA-256, HMAC-SHA-1, HMAC-MD5",
+            "HMAC-SHA-256, HMAC-SHA-1, HMAC-MD5",
+            "3DES, HMAC-MD5",
+        ),
+        (
+            &every,
+            (Fail, Fail),
+            "AES-256-GCM, AES-128-GCM, AES-256-GCM-8, AES-256-CBC, DES",
+            "HMAC-SHA-512, HMAC-SHA-384, HMAC-SHA-256, HMAC-SHA-1, AES-XCBC, AES-CMAC, HMAC-MD5",
+            "HMAC-SHA-512",
+            "DES, HMAC-MD5",
+        ),
+    ] {
+        let (addr, open) = vpn(v.clone());
+        let r = crate::ike::scan(&addr, limits(1));
+        assert_eq!((status(&r, "Ciphers"), status(&r, "Hashes")), want, "{ciphers}");
+        let names = |kind| r.algorithms.get(kind).map(|l| l.join(", ")).unwrap_or_default();
+        assert_eq!(names("ike_cipher"), ciphers);
+        assert_eq!((names("ike_prf").as_str(), names("ike_integrity").as_str()), (prfs, integs));
+        assert_eq!(r.weak().join(", "), weak);
+        assert!(r.summary.contains("(ESP)"));
+        assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+    // The key exchange is still reported if the VPN then stops answering.
+    let r = crate::ike::scan(&vpn(Vpn { tired: true, ..good }).0, limits(1));
+    assert!(r.pqc_key_exchange && r.error.is_empty());
+    assert_eq!(status(&r, "Ciphers"), Warn);
+    let all = format!("{:?}", r.findings);
+    assert!(all.contains("could not be read: the VPN stopped answering"), "{all}");
 }
 
 #[test]
@@ -930,6 +1033,10 @@ fn weak_today() {
         ("host_key", "ssh-rsa", true),
         ("host_key", "ssh-ed25519", false),
         ("mac", "hmac-md5-96", true),
+        ("ike_cipher", "3DES", true),
+        ("ike_cipher", "AES-128-CBC", false),
+        ("ike_prf", "HMAC-MD5", true),
+        ("ike_integrity", "HMAC-SHA-1", false),
         ("ike_group", "MODP-1536", true),
         ("ike_group", "MODP-1024-160", true),
         ("ike_group", "P-192", true),

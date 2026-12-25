@@ -1,10 +1,11 @@
-//! IPsec scan: asks an IKEv2 server which key exchange it would choose. This
-//! happens before any login (IKE_SA_INIT, RFC 7296).
+//! IPsec scan: asks an IKEv2 server which algorithms it would accept. This
+//! happens before any login (IKE_SA_INIT, RFC 7296). Those for the traffic itself
+//! (ESP) are only agreed after the login, so they stay unknown.
 //!
 //! A server reserves memory for each complete request, and some block a
 //! computer after about five. A request whose key belongs to a group that the
 //! server does not want leaves nothing behind: it only names the group that it
-//! does want. All requests but the last one are of that kind.
+//! does want. All requests but one are of that kind.
 
 use crate::advice::advise;
 use crate::client::Method;
@@ -36,24 +37,79 @@ const GROUP: u8 = 4;
 /// The first additional key exchange of RFC 9370, next to the one in `GROUP`.
 const EXTRA: u8 = 6;
 
-/// AES-GCM and AES-CCM, then ChaCha20-Poly1305: id and key size.
-const AEAD: &[(u16, u16)] = &[
-    (20, 256),
-    (20, 192),
-    (20, 128),
-    (19, 256),
-    (19, 128),
-    (18, 256),
-    (18, 128),
-    (16, 256),
-    (16, 128),
-    (28, 0),
+/// Id, key size and name.
+type Cipher = (u16, u16, &'static str);
+/// Id and name.
+type Hash = (u16, &'static str);
+
+/// Ciphers that also protect the integrity.
+const AEAD: &[Cipher] = &[
+    (20, 256, "AES-256-GCM"),
+    (20, 192, "AES-192-GCM"),
+    (20, 128, "AES-128-GCM"),
+    // With shorter tags, of 12 and 8 bytes.
+    (19, 256, "AES-256-GCM-12"),
+    (19, 128, "AES-128-GCM-12"),
+    (18, 256, "AES-256-GCM-8"),
+    (18, 128, "AES-128-GCM-8"),
+    (16, 256, "AES-256-CCM"),
+    (16, 128, "AES-128-CCM"),
+    (28, 0, "ChaCha20-Poly1305"),
 ];
-/// AES-CBC, AES-CTR and 3DES, which need a separate integrity algorithm.
-const PLAIN: &[(u16, u16)] = &[(12, 256), (12, 192), (12, 128), (13, 256), (13, 128), (3, 0)];
-/// HMAC with SHA-512, SHA-384, SHA-256 and SHA-1.
-const PRFS: &[u16] = &[7, 6, 5, 2];
-const INTEGS: &[u16] = &[14, 13, 12, 2];
+/// Ciphers that need a separate integrity algorithm.
+const PLAIN: &[Cipher] = &[
+    (12, 256, "AES-256-CBC"),
+    (12, 192, "AES-192-CBC"),
+    (12, 128, "AES-128-CBC"),
+    (13, 256, "AES-256-CTR"),
+    (13, 128, "AES-128-CTR"),
+    (3, 0, "3DES"),
+    (2, 0, "DES"),
+];
+/// To derive the keys.
+const PRFS: &[Hash] = &[
+    (7, "HMAC-SHA-512"),
+    (6, "HMAC-SHA-384"),
+    (5, "HMAC-SHA-256"),
+    (2, "HMAC-SHA-1"),
+    (4, "AES-XCBC"),
+    (8, "AES-CMAC"),
+    (1, "HMAC-MD5"),
+];
+/// For the integrity.
+const INTEGS: &[Hash] = &[
+    (14, "HMAC-SHA-512"),
+    (13, "HMAC-SHA-384"),
+    (12, "HMAC-SHA-256"),
+    (2, "HMAC-SHA-1"),
+    (5, "AES-XCBC"),
+    (8, "AES-CMAC"),
+    (1, "HMAC-MD5"),
+];
+
+/// One proposal: the server picks one algorithm of each kind.
+#[derive(Clone)]
+struct Offer {
+    ciphers: Vec<Cipher>,
+    prfs: Vec<Hash>,
+    integs: Vec<Hash>,
+    groups: Vec<u16>,
+    extra: Vec<u16>,
+}
+
+/// Every cipher and hash. Two proposals, because the two kinds of ciphers cannot
+/// be mixed in one.
+fn everything(groups: &[u16], extra: &[u16]) -> Vec<Offer> {
+    [(AEAD, &[][..]), (PLAIN, INTEGS)]
+        .map(|(ciphers, integs)| Offer {
+            ciphers: ciphers.to_vec(),
+            prfs: PRFS.to_vec(),
+            integs: integs.to_vec(),
+            groups: groups.to_vec(),
+            extra: extra.to_vec(),
+        })
+        .to_vec()
+}
 
 /// brainpoolP224r1 and P-192, with the size of their keys. Hardly any server
 /// wants the first one, and the second one is for those that do.
@@ -84,6 +140,12 @@ pub struct Facts {
     pub extra: Vec<u16>,
     /// Preshared post-quantum keys, RFC 8784.
     pub ppk: bool,
+    pub ciphers: Vec<&'static str>,
+    pub prfs: Vec<&'static str>,
+    /// Empty when all ciphers protect the integrity themselves.
+    pub integs: Vec<&'static str>,
+    /// Why the ciphers and hashes are not known.
+    pub unread: Option<String>,
 }
 
 fn payload(next: u8, body: &[u8]) -> Vec<u8> {
@@ -103,19 +165,20 @@ fn transform(kind: u8, id: u16, key_size: u16) -> Vec<u8> {
     b
 }
 
-/// Two proposals, because AEAD and other ciphers cannot be mixed in one.
-fn proposals(groups: &[u16], extra: &[u16]) -> Vec<u8> {
+fn proposals(offers: &[Offer]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (number, ciphers, integs) in [(1, AEAD, &[][..]), (2, PLAIN, INTEGS)] {
-        let mut all: Vec<Vec<u8>> = ciphers.iter().map(|c| transform(ENCR, c.0, c.1)).collect();
-        for (kind, ids) in [(PRF, PRFS), (INTEG, integs), (GROUP, groups), (EXTRA, extra)] {
+    for (n, o) in offers.iter().enumerate() {
+        let mut all: Vec<Vec<u8>> = o.ciphers.iter().map(|c| transform(ENCR, c.0, c.1)).collect();
+        all.extend(o.prfs.iter().map(|h| transform(PRF, h.0, 0)));
+        all.extend(o.integs.iter().map(|h| transform(INTEG, h.0, 0)));
+        for (kind, ids) in [(GROUP, &o.groups), (EXTRA, &o.extra)] {
             all.extend(ids.iter().map(|id| transform(kind, *id, 0)));
         }
-        let mut body = vec![number, 1, 0, all.len() as u8];
+        let mut body = vec![n as u8 + 1, 1, 0, all.len() as u8];
         for (i, t) in all.iter().enumerate() {
             body.extend(payload(if i + 1 < all.len() { 3 } else { 0 }, t));
         }
-        out.extend(payload(if number == 1 { 2 } else { 0 }, &body));
+        out.extend(payload(if n + 1 < offers.len() { 2 } else { 0 }, &body));
     }
     out
 }
@@ -130,8 +193,7 @@ fn notify(kind: u16, data: &[u8]) -> Vec<u8> {
 /// One IKE_SA_INIT request. `key` is a group and the public key for it.
 fn request(
     spi: [u8; 8],
-    groups: &[u16],
-    extra: &[u16],
+    offers: &[Offer],
     key: &(u16, Vec<u8>),
     nonce: [u8; 32],
     cookie: &[u8],
@@ -140,13 +202,13 @@ fn request(
     if !cookie.is_empty() {
         parts.push((NOTIFY, notify(COOKIE, cookie)));
     }
-    parts.push((SA, proposals(groups, extra)));
+    parts.push((SA, proposals(offers)));
     let mut ke = key.0.to_be_bytes().to_vec();
     ke.extend([0, 0]);
     ke.extend(&key.1);
     parts.push((KE, ke));
     parts.push((NONCE, nonce.to_vec()));
-    if !extra.is_empty() {
+    if offers.iter().any(|o| !o.extra.is_empty()) {
         parts.push((NOTIFY, notify(INTERMEDIATE_EXCHANGE_SUPPORTED, &[])));
     }
     parts.push((NOTIFY, notify(USE_PPK, &[])));
@@ -299,13 +361,13 @@ impl Prober {
         Ok(None)
     }
 
-    fn ask(&self, groups: &[u16], extra: &[u16], key: &(u16, Vec<u8>)) -> Result<Option<Answer>> {
+    fn ask(&self, offers: &[Offer], key: &(u16, Vec<u8>)) -> Result<Option<Answer>> {
         // The cookie is only valid for the same SPI and nonce.
         let (spi, nonce) = (random::<8>(), random::<32>());
         let mut cookie = Vec::new();
         // A busy server first wants its cookie back.
         for _ in 0..3 {
-            match self.send(spi, &request(spi, groups, extra, key, nonce, &cookie))? {
+            match self.send(spi, &request(spi, offers, key, nonce, &cookie))? {
                 Some(Answer::Cookie(c)) => cookie = c,
                 other => return Ok(other),
             }
@@ -314,13 +376,14 @@ impl Prober {
     }
 
     /// Asks without a usable key, so that the server keeps nothing.
-    fn probe(&self, groups: &[u16], extra: &[u16]) -> Result<Option<Answer>> {
-        let mut groups = groups.to_vec();
+    fn probe(&self, mut offers: Vec<Offer>) -> Result<Option<Answer>> {
         let (id, size) = self.decoy;
-        if !groups.contains(&id) {
-            groups.push(id);
+        for o in &mut offers {
+            if !o.groups.contains(&id) {
+                o.groups.push(id);
+            }
         }
-        self.ask(&groups, extra, &(id, random::<64>()[..size].to_vec()))
+        self.ask(&offers, &(id, random::<64>()[..size].to_vec()))
     }
 }
 
@@ -371,7 +434,7 @@ fn collect(addr: &str, limits: Limits) -> Result<Facts> {
     // The server names one group at a time. Leave it out and ask again.
     let mut left = all.clone();
     loop {
-        match p.probe(&left, &[])? {
+        match p.probe(everything(&left, &[]))? {
             Some(Answer::Wants(g)) if left.contains(&g) => {
                 left.retain(|x| *x != g);
                 f.groups.push(g);
@@ -403,7 +466,7 @@ fn collect(addr: &str, limits: Limits) -> Result<Facts> {
     // ML-KEM may come with other groups than those accepted alone.
     let classical: Vec<u16> = all.into_iter().filter(|g| !IKE_PQ.contains(g)).collect();
     let beside = |extra: &[u16]| -> Result<Option<u16>> {
-        Ok(match p.probe(&classical, extra)? {
+        Ok(match p.probe(everything(&classical, extra))? {
             Some(Answer::Wants(g)) if classical.contains(&g) => Some(g),
             _ => None,
         })
@@ -429,7 +492,7 @@ fn collect(addr: &str, limits: Limits) -> Result<Facts> {
     // shows whether it understood the request for ML-KEM or just ignored it.
     if let Some(key) = key_for(&wanted) {
         let best = f.extra.first().copied();
-        match p.ask(&[key.0], best.as_slice(), &key)? {
+        match p.ask(&everything(&[key.0], best.as_slice()), &key)? {
             Some(Answer::Chosen { extra, ppk }) => {
                 f.ppk = ppk;
                 if extra != best {
@@ -440,7 +503,84 @@ fn collect(addr: &str, limits: Limits) -> Result<Facts> {
             None => return err("the VPN stopped answering during the scan"),
         }
     }
+    // Last, so that a VPN that has enough of the questions costs only this part.
+    if let Err(e) = algorithms(&p, &mut f, &classical) {
+        f.unread = Some(e.to_string());
+    }
     Ok(f)
+}
+
+/// Finds the ciphers and hashes, one question for each: the answer does not say
+/// which ones the server chose.
+fn algorithms(p: &Prober, f: &mut Facts, classical: &[u16]) -> Result<()> {
+    if f.groups.contains(&p.decoy.0) {
+        return err("the VPN accepts keys that it should refuse");
+    }
+    // Some ciphers may only be accepted with ML-KEM, or only without.
+    let mut with = Vec::new();
+    if !f.groups.is_empty() {
+        with.push((f.groups.clone(), Vec::new()));
+    }
+    if !f.extra.is_empty() {
+        with.push((classical.to_vec(), f.extra.clone()));
+    }
+    let accepts = |aead: &[Cipher], plain: &[Cipher], prfs: &[Hash], integs: &[Hash]| {
+        let mut offers = Vec::new();
+        for (groups, extra) in &with {
+            for (ciphers, integs) in [(aead, &[][..]), (plain, integs)] {
+                if !ciphers.is_empty() {
+                    offers.push(Offer {
+                        ciphers: ciphers.to_vec(),
+                        prfs: prfs.to_vec(),
+                        integs: integs.to_vec(),
+                        groups: groups.clone(),
+                        extra: extra.clone(),
+                    });
+                }
+            }
+        }
+        match p.probe(offers)? {
+            Some(Answer::Wants(_)) => Ok(true),
+            Some(Answer::Declined) => Ok(false),
+            Some(Answer::Failed(e)) => err(format!("the VPN answered with IKE error {e}")),
+            Some(_) => err("the VPN gave an unexpected answer"),
+            None => err("the VPN stopped answering"),
+        }
+    };
+
+    let (mut aead, mut plain, mut prfs, mut integs) = (vec![], vec![], vec![], vec![]);
+    if accepts(AEAD, &[], PRFS, &[])? {
+        for c in AEAD {
+            if accepts(&[*c], &[], PRFS, &[])? {
+                aead.push(*c);
+            }
+        }
+    }
+    if accepts(&[], PLAIN, PRFS, INTEGS)? {
+        for c in PLAIN {
+            if accepts(&[], &[*c], PRFS, INTEGS)? {
+                plain.push(*c);
+            }
+        }
+    }
+    for h in PRFS {
+        if accepts(&aead, &plain, &[*h], INTEGS)? {
+            prfs.push(h.1);
+        }
+    }
+    if !plain.is_empty() {
+        for h in INTEGS {
+            if accepts(&[], &plain, PRFS, &[*h])? {
+                integs.push(h.1);
+            }
+        }
+    }
+    if prfs.is_empty() || !plain.is_empty() && integs.is_empty() {
+        return err("the answers of the VPN contradict each other");
+    }
+    f.ciphers = aead.iter().chain(&plain).map(|c| c.2).collect();
+    (f.prfs, f.integs) = (prfs, integs);
+    Ok(())
 }
 
 pub fn scan(addr: &str, limits: Limits) -> Report {
@@ -451,6 +591,11 @@ pub fn scan(addr: &str, limits: Limits) -> Report {
     }
     r.advice = advise(&r);
     r.summarize();
+    if !r.summary.is_empty() {
+        // It may end with a list of names.
+        r.summary = format!("{}.\n", r.summary.trim_end_matches('.'));
+    }
+    r.summary.push_str("This covers the first step of a connection, which protects the login. Check the settings of the\nVPN traffic itself (ESP) on the VPN: they cannot be read without a login.");
     r
 }
 
@@ -491,6 +636,47 @@ pub fn judge(r: &mut Report, f: &Facts) {
     } else {
         let (s, d) = grade(&classical, ike_group_status);
         r.add(s, 5, REMOVED, d, hint(s, "optional: require ML-KEM once every client supports it", "IKE proposals: drop these; P-384 is the approved interim method. Require ML-KEM once every client supports it"));
+    }
+
+    const CIPHERS: &str = "Ciphers";
+    if let Some(why) = &f.unread {
+        r.add(
+            Warn,
+            1,
+            CIPHERS,
+            format!("ciphers and hashes could not be read: {why}"),
+            "check them in the IKE proposals on the VPN",
+        );
+    } else {
+        let (s, d) = grade(&f.ciphers, ike_cipher_status);
+        r.add(
+            s,
+            1,
+            CIPHERS,
+            d,
+            hint(
+                s,
+                "optional: keep only AES-256-GCM",
+                "IKE proposals: keep only AES-256-GCM, aes256gcm16 in strongSwan",
+            ),
+        );
+        let mut hashes = f.prfs.clone();
+        hashes.extend(f.integs.iter().filter(|h| !f.prfs.contains(h)));
+        let (s, d) = grade(&hashes, ike_hash_status);
+        r.add(
+            s,
+            1,
+            "Hashes",
+            d,
+            "IKE proposals: keep only SHA-384 or SHA-512, prfsha384 or prfsha512 in strongSwan",
+        );
+        for (kind, names) in
+            [("ike_cipher", &f.ciphers), ("ike_prf", &f.prfs), ("ike_integrity", &f.integs)]
+        {
+            if !names.is_empty() {
+                r.algorithms.insert(kind, names.iter().map(|n| n.to_string()).collect());
+            }
+        }
     }
     r.algorithms.insert("ike_group", classical);
     r.algorithms.insert("ike_pqc", pq);

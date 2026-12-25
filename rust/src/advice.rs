@@ -651,9 +651,9 @@ fn vpn(r: &Report) -> Vec<Advice> {
         let remove = format!("Remove these from the IKE proposals: {}.", weak.join(", "));
         let notes = [
             &remove,
-            "Devices that support nothing else can no longer connect, so first make sure that they all have a stronger group: P-384, or MODP with at least 3072 bits.",
+            "Devices that support nothing else can no longer connect, so first make sure that they all have something stronger: P-384 or MODP with at least 3072 bits, with AES-256-GCM and SHA-384.",
         ];
-        steps.push(step("Turn off the groups that are weak even today", &notes, &[]));
+        steps.push(step("Turn off what is weak even today", &notes, &[]));
     }
     steps
 }

@@ -158,12 +158,15 @@ kexcheck ike://vpn.example.com
 ```
 
 This asks an IPsec VPN with IKEv2 whether it accepts ML-KEM next to a classical key exchange (RFC 9370),
-and which classical methods it accepts without ML-KEM. The port is 500 unless you give another one. There is
-no login, so it does not show the certificates. It does not check encryption and hashes yet.
+which classical methods it accepts without ML-KEM, and which ciphers and hashes. The port is 500 unless you
+give another one.
+
+There is no login, so the report only covers the first step of a connection, which protects the login. The
+certificates and the settings of the VPN traffic itself (ESP) are agreed after that: check them on the VPN.
 
 - **No answer** proves nothing: many VPNs only answer computers they know.
 - **Do not repeat a scan too often.** strongSwan stops answering after 5 open connections from one computer, for
-  about half a minute. A scan sends 5 to 25 small requests, but normally opens only one connection.
+  about half a minute. A scan sends about 25 to 65 small requests, but normally opens only one connection.
 - ML-KEM is found when it is the first additional key exchange, the usual place. A VPN that requires it elsewhere,
   or requires two, seems to decline everything.
 
@@ -234,7 +237,8 @@ result does not change the exit status, and the check is skipped when `ssh` is n
 ## Interpretation
 
 The advisory gives no SSH settings. SSH is judged with its algorithm tables, RFC 9212 (CNSA 1.0) and
-draft-becker-cnsa2-ssh-profile (CNSA 2.0). `mlkem768x25519-sha256` is therefore a WARN, and so is the
+draft-becker-cnsa2-ssh-profile (CNSA 2.0). IPsec is judged with RFC 9206 and
+draft-guthrie-cnsa2-ipsec-profile. For SSH, `mlkem768x25519-sha256` is therefore a WARN, and so is the
 `ssh-mldsa44-ed25519` host key of recent OpenSSH: post-quantum, but below CNSA 2.0. In TLS,
 `X25519MLKEM768` is a PASS because the advisory points to RFC 10024 for hybrids.
 
