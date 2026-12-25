@@ -14,7 +14,35 @@ Other tools do parts of this, and some do more: see [Similar tools](#similar-too
 
 This is an independent project. It is not affiliated with or endorsed by the NSA.
 
-Written in Rust. To build and install it, you need [Rust](https://rustup.rs) 1.88 or later and a C compiler:
+## Install
+
+The [releases](https://github.com/olivierzol/kexcheck/releases) have ready-made programs, which need neither Rust nor a C
+compiler:
+
+| Computer | `uname -sm` | File |
+|---|---|---|
+| Linux, x86_64 | `Linux x86_64` | `kexcheck-linux-x86_64.tar.gz` |
+| Linux, arm64 | `Linux aarch64` | `kexcheck-linux-arm64.tar.gz` |
+| Mac, Apple silicon | `Darwin arm64` | `kexcheck-macos-arm64.tar.gz` |
+| Mac, Intel | `Darwin x86_64` | `kexcheck-macos-x86_64.tar.gz` |
+
+For example, on Linux x86_64:
+
+```bash
+curl -fLO https://github.com/olivierzol/kexcheck/releases/latest/download/kexcheck-linux-x86_64.tar.gz
+curl -fLO https://github.com/olivierzol/kexcheck/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf kexcheck-linux-x86_64.tar.gz
+sudo install kexcheck-linux-x86_64/kexcheck /usr/local/bin/
+```
+
+On a Mac, use `shasum -a 256` instead of `sha256sum`. The last step is optional: the program also runs from its folder.
+
+- **Linux:** the programs are static, so they do not depend on the system's glibc. Tested on Rocky Linux 9.
+- **macOS:** the programs are not signed with an Apple developer certificate or notarized. Use the commands above:
+  macOS blocks the program if it was downloaded with a browser and unpacked in the Finder.
+
+To build it yourself, you need [Rust](https://rustup.rs) 1.88 or later and a C compiler:
 
 ```bash
 cargo install --locked kexcheck
@@ -27,13 +55,7 @@ git clone https://github.com/olivierzol/kexcheck.git
 cargo install --locked --path kexcheck/rust
 ```
 
-Releases after 0.2.0 will also have [ready-made programs](https://github.com/olivierzol/kexcheck/releases) for Linux
-and macOS (x86_64 and arm64), which need neither Rust nor a C compiler. Version 0.2.0 has none.
-
-The macOS programs will not be signed with an Apple developer certificate or notarized. macOS blocks such a program
-if it was downloaded with a browser and unpacked in the Finder. Unpacked with `tar` in the Terminal, it ran on macOS 27.
-
-Once it is installed:
+## Use
 
 ```bash
 kexcheck example.com
