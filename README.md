@@ -14,8 +14,13 @@ Other tools do parts of this, and some do more: see [Similar tools](#similar-too
 
 This is an independent project. It is not affiliated with or endorsed by the NSA.
 
-Written in Rust. To download, build and install it, you need Git, [Rust](https://rustup.rs) 1.88 or later,
-and a C compiler:
+Written in Rust. To build and install it, you need [Rust](https://rustup.rs) 1.88 or later and a C compiler:
+
+```bash
+cargo install --locked kexcheck
+```
+
+Or, for the latest changes, from the source code:
 
 ```bash
 git clone https://github.com/olivierzol/kexcheck.git
