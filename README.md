@@ -19,7 +19,7 @@ This is an independent project. It is not affiliated with or endorsed by the NSA
 With [Homebrew](https://brew.sh), on a Mac or Linux:
 
 ```bash
-brew install olivierzol/fob/kexcheck
+brew install olivierzol/tap/kexcheck
 ```
 
 Without it, the [releases](https://github.com/olivierzol/kexcheck/releases) have ready-made programs, which need neither
