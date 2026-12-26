@@ -16,8 +16,14 @@ This is an independent project. It is not affiliated with or endorsed by the NSA
 
 ## Install
 
-The [releases](https://github.com/olivierzol/kexcheck/releases) have ready-made programs, which need neither Rust nor a C
-compiler:
+With [Homebrew](https://brew.sh), on a Mac or Linux:
+
+```bash
+brew install olivierzol/tap/kexcheck
+```
+
+Without it, the [releases](https://github.com/olivierzol/kexcheck/releases) have ready-made programs, which need neither
+Rust nor a C compiler:
 
 | Computer | `uname -sm` | File |
 |---|---|---|
