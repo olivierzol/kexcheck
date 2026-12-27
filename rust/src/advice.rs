@@ -87,6 +87,7 @@ fn failed(r: &Report, check: &str) -> bool {
 /// Says nothing when nothing failed.
 pub fn advise(r: &Report) -> Vec<Advice> {
     match r.protocol.as_str() {
+        "ftp+starttls" => ftp(r),
         _ if r.worst() != Status::Fail => Vec::new(),
         "ssh" => ssh(r),
         "tls" if r.product.starts_with("Apache") => apache(r),
@@ -655,6 +656,24 @@ fn vpn(r: &Report) -> Vec<Advice> {
         ];
         steps.push(step("Turn off what is weak even today", &notes, &[]));
     }
+    steps
+}
+
+/// The scan cannot see how files are sent, so this always says so.
+fn ftp(r: &Report) -> Vec<Advice> {
+    let mut steps = Vec::new();
+    if !r.pqc_key_exchange {
+        let notes = [
+            "Run the FTP server with OpenSSL 3.5 or later, which offers X25519MLKEM768 unless a setting says otherwise. Restart it, then run kexcheck again.",
+            "If that changes nothing, look for a setting that limits the TLS groups or curves.",
+        ];
+        steps.push(step("Do now: turn on post-quantum key exchange", &notes, &[]));
+    }
+    let notes = [
+        "This scan covers the connection for logins and commands. Files go over a second one, which the server may leave unencrypted.",
+        "pure-ftpd: \"TLS 3\" requires encryption for both. vsftpd: force_local_logins_ssl=YES and force_local_data_ssl=YES. Clients without TLS can then no longer connect.",
+    ];
+    steps.push(step("Check that files are encrypted too", &notes, &[]));
     steps
 }
 

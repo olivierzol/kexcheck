@@ -69,7 +69,7 @@ kexcheck example.com
 
 Other targets look like `ssh://bastion.example.com:2222` or `smtp://mail.example.com:587`.
 A bare host is scanned as SSH on 22 and TLS on 443, and if only one of them is open the other is skipped. Schemes: `ssh`, `tls`, `https`, `smtp`,
-`imap` and `pop3` (STARTTLS), and `ike` ([IPsec VPNs](#ipsec-vpns)). `-f hosts.txt` reads targets from a file. `-json` prints every algorithm
+`imap`, `pop3` and `ftp` (they switch to TLS after connecting), and `ike` ([IPsec VPNs](#ipsec-vpns)). `-f hosts.txt` reads targets from a file. `-json` prints every algorithm
 found, which serves as the inventory of action 1.
 
 The report starts with the result, then gives the checks, the worst ones first, and ends with what to
@@ -122,7 +122,7 @@ post-quantum key exchange, the strict settings that follow the advisory, and how
 safely. OpenSSH settings are matched to the server's version and current algorithms, and come with
 the commands to run on the server: write the file, check it, reload, test, and undo. Macs get their own
 commands: kexcheck recognizes them by the order of their algorithms, or for certain with `-login`. Mail servers get
-only the first step, for Postfix or Dovecot. With `-json` they are under `recommendations`.
+only the first step, for Postfix or Dovecot, and FTP servers get general advice. With `-json` they are under `recommendations`.
 
 Web servers get settings for Apache or nginx. kexcheck reads the `Server` header of the home page to
 tell which one it is, and whether Apache runs on a Red Hat or a Debian system. If the header does not
@@ -253,9 +253,11 @@ draft-guthrie-cnsa2-ipsec-profile. For SSH, `mlkem768x25519-sha256` is therefore
 - Certificate trust, expiry and host names are not checked, only algorithms.
 - Apache is not recognized if it only has old CBC ciphers: the settings are then for nginx.
 - One certificate chain is read per server, even if it has both RSA and ECDSA ones.
+- For FTP, only the connection for logins and commands is checked. Files go over a second one, which the server may
+  leave unencrypted. For servers that use TLS from the start, usually on port 990, use `tls://host:990`.
 - Wi-Fi, code signing, QUIC and SSH user keys are not covered, and IPsec only in part.
 - A TLS scan opens a few dozen short connections, one of them with a `HEAD` request for the home page
-  (not with STARTTLS). An SSH scan opens one, plus one with `-login`.
+  (only for `tls` and `https`). An SSH scan opens one, plus one with `-login`.
 - Intrusion prevention or fail2ban may notice and block you for a while. One common rule counts 5 SSH
   connections in 2 minutes from one computer, normal logins included. OpenSSH 9.8+ can also refuse an
   address for a while after failed logins. Scan only servers you are allowed to test.

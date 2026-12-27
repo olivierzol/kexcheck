@@ -260,6 +260,7 @@ pub fn start_tls(c: &mut Conn, proto: &str) -> Result<()> {
         "smtp" => &[("", "220 "), ("EHLO kexcheck.invalid\r\n", "250 "), ("STARTTLS\r\n", "220 ")],
         "imap" => &[("", "* "), ("a STARTTLS\r\n", "a OK")],
         "pop3" => &[("", "+OK"), ("STLS\r\n", "+OK")],
+        "ftp" => &[("", "220 "), ("AUTH TLS\r\n", "234 ")],
         _ => &[],
     };
     for (send, want) in steps {
@@ -271,9 +272,12 @@ pub fn start_tls(c: &mut Conn, proto: &str) -> Result<()> {
                 break;
             }
             // SMTP continues a reply with "250-" lines, and IMAP sends
-            // untagged "* " lines first.
+            // untagged "* " lines first. In FTP, only the first line of a long
+            // reply needs the "220-".
             lines += 1;
-            let more = line.as_bytes().get(3) == Some(&b'-') || line.starts_with("* ");
+            let more = line.as_bytes().get(3) == Some(&b'-')
+                || line.starts_with("* ")
+                || proto == "ftp" && lines > 1;
             if !more || lines > 100 {
                 return err(format!("STARTTLS: server said {:?}", line.trim()));
             }
