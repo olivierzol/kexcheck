@@ -249,6 +249,9 @@ fn targets() {
         ("h:8443", "tls h 8443"),
         ("https://h/path", "tls h 443"),
         ("smtp://h", "smtp h 25"),
+        ("ftp://h", "ftp h 21"),
+        ("h:21", "ftp h 21"),
+        ("ftp://h:50021", "ftp h 50021"),
         ("ike://h", "ike h 500"),
         ("h:4500", "ike h 4500"),
         ("ssh://[2001:db8::1]", "ssh 2001:db8::1 22"),
@@ -259,7 +262,7 @@ fn targets() {
             got.iter().map(|t| format!("{} {} {}", t.scheme, t.host, t.port)).collect();
         assert_eq!(got.join(", "), want, "{arg}");
     }
-    for bad in ["", "ftp://h", "ssh://", "h:99999", "[::1", "ike://10.0.0.0/24"] {
+    for bad in ["", "gopher://h", "ssh://", "h:99999", "[::1", "ike://10.0.0.0/24"] {
         assert!(Target::parse(bad).is_err(), "{bad}");
     }
 }
@@ -610,12 +613,19 @@ fn starttls_dialogues() {
         [("", "220-hi\r\n220 x\r\n"), ("EHLO", "250-x\r\n250 y\r\n"), ("STARTTLS", "220 go\r\n")];
     let imap = [("", "* OK hi\r\n"), ("a STARTTLS", "* x\r\na OK go\r\n")];
     let pop3 = [("", "+OK hi\r\n"), ("STLS", "+OK go\r\n")];
+    // The middle line of a long greeting can look like anything.
+    let ftp = [("", "220-hi\r\n welcome\r\n220 x\r\n"), ("AUTH TLS", "234 go\r\n")];
+    let ftp_plain = [("", "220 x\r\n"), ("AUTH TLS", "500 what?\r\n")];
+    let ftp_full = [("", "421 too many users\r\n")];
     let refused = [("", "+OK hi\r\n"), ("STLS", "-ERR no\r\n")];
     for (proto, steps, ok) in [
         ("smtp", &smtp[..], true),
         ("imap", &imap, true),
         ("pop3", &pop3, true),
         ("pop3", &refused, false),
+        ("ftp", &ftp, true),
+        ("ftp", &ftp_plain, false),
+        ("ftp", &ftp_full, false),
     ] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -633,6 +643,17 @@ fn starttls_dialogues() {
             let mut c = crate::net::Conn::dial(&addr, limits(5)).unwrap();
             assert_eq!(tls::start_tls(&mut c, proto).is_ok(), ok, "{proto}");
         });
+    }
+}
+
+#[test]
+fn ftp_always_mentions_files() {
+    for (pqc_key_exchange, want) in [(true, 1), (false, 2)] {
+        let protocol = "ftp+starttls".into();
+        let r = Report { protocol, pqc_key_exchange, ..Default::default() };
+        let advice = crate::advice::advise(&r);
+        assert_eq!(advice.len(), want);
+        assert!(advice.last().unwrap().title.contains("files"));
     }
 }
 

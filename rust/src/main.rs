@@ -34,8 +34,8 @@ Checks whether SSH, TLS and IPsec servers follow the NSA cybersecurity advisory
 https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF
 
 A target is host, host:port, or scheme://host[:port] with scheme ssh, tls,
-https, smtp, imap, pop3 (these three use STARTTLS) or ike (an IPsec VPN with
-IKEv2). A bare host is scanned as SSH on 22 and TLS on 443.
+https, smtp, imap, pop3, ftp (these four switch to TLS after connecting) or ike
+(an IPsec VPN with IKEv2). A bare host is scanned as SSH on 22 and TLS on 443.
 
 A network such as 192.168.1.0/24, ssh://192.168.1.0/24 or
 tls://192.168.1.0:8443/24 gives one line for each server that answers.
@@ -122,10 +122,11 @@ impl Target {
                 (Some("smtp"), _) | (None, Some(25 | 587)) => new("smtp", 25),
                 (Some("imap"), _) | (None, Some(143)) => new("imap", 143),
                 (Some("pop3"), _) | (None, Some(110)) => new("pop3", 110),
+                (Some("ftp"), _) | (None, Some(21)) => new("ftp", 21),
                 (Some("ike"), _) | (None, Some(500 | 4500)) => new("ike", 500),
                 (Some("tls" | "https"), _) | (None, _) => new("tls", 443),
                 _ => {
-                    let known = "use ssh, tls, https, smtp, imap, pop3 or ike";
+                    let known = "use ssh, tls, https, smtp, imap, pop3, ftp or ike";
                     return Err(format!("{arg:?}: unknown scheme ({known})"));
                 }
             }],
